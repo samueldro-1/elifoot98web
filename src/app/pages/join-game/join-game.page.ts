@@ -11,6 +11,7 @@ import {
 import { firstValueFrom, map, Observable, race, Subscription, timeout } from 'rxjs';
 import {
   MultiplayerChatService,
+  MultiplayerControlService,
   MultiplayerCursorService,
   MultiplayerIdentityService,
   MultiplayerPlayerInfoService,
@@ -27,6 +28,7 @@ import { LayoutHelperService, LocalStorageService, StageLayoutService, WakeLockS
 import { LayoutShape, LayoutShapeHelper } from 'src/app/core/helpers/layout-shape.helper';
 import { StagePlan } from 'src/app/core/helpers/stage.helper';
 import { JoinWaitHelper } from 'src/app/core/helpers/join-wait.helper';
+import { RemoteControlHelper, RemotePointerGesture, RemotePointerOutput } from 'src/app/core/helpers/remote-control.helper';
 
 @Component({
   selector: 'app-join-game',
@@ -85,6 +87,21 @@ export class JoinGamePage implements OnInit, AfterViewInit, OnDestroy {
    */
   audioBlocked = false;
 
+  /** Remote play: the host has given this spectator control, so its clicks and keys reach the game. */
+  hasControl = false;
+  /** Remote play: a request is out and the host has not answered yet. */
+  controlPending = false;
+  private readonly controlGesture = new RemotePointerGesture();
+  private pendingControlMove?: RemotePointerOutput;
+  private controlMoveTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * Keys whose keydown went to the host. Their keyup is swallowed too, belt and braces: a button
+   * activates on Space's keyup, and the "Devolver" button keeps the focus after the click that asked
+   * for control. Chrome already skips that activation when the keydown was prevented (checked);
+   * other engines are not verified, and a space typed into a name must never give control back.
+   */
+  private readonly controlKeysDown = new Set<string>();
+
   /** True whenever the spectator is hearing nothing, for either reason. */
   get isSoundOff(): boolean {
     return this.audioMuted || this.audioBlocked;
@@ -133,6 +150,7 @@ export class JoinGamePage implements OnInit, AfterViewInit, OnDestroy {
     private identityService: MultiplayerIdentityService,
     private storageService: LocalStorageService,
     private relayHealthService: MultiplayerRelayHealthService,
+    private controlService: MultiplayerControlService,
     private wakeLock: WakeLockService,
     private layoutHelper: LayoutHelperService,
     private stageLayout: StageLayoutService,
@@ -183,6 +201,10 @@ export class JoinGamePage implements OnInit, AfterViewInit, OnDestroy {
       })
     );
 
+    // Remote play's keyboard: page-lifetime, and inert unless the host has given us control.
+    window.addEventListener('keydown', this.onControlKeyDown, { capture: true });
+    window.addEventListener('keyup', this.onControlKeyUp, { capture: true });
+
     // Arriving via a share link should feel like following a link, so open the join
     // form straight away with the code already filled in.
     if (this.route.snapshot.queryParamMap.get('room')) {
@@ -202,6 +224,9 @@ export class JoinGamePage implements OnInit, AfterViewInit, OnDestroy {
 
   ngOnDestroy() {
     this.destroyed = true;
+    window.removeEventListener('keydown', this.onControlKeyDown, { capture: true });
+    window.removeEventListener('keyup', this.onControlKeyUp, { capture: true });
+    this.stopControlInput();
     this.stopJoinClock();
     this.stageLayout.stop();
     this.wakeLock.stop();
@@ -306,6 +331,7 @@ export class JoinGamePage implements OnInit, AfterViewInit, OnDestroy {
       // is what attaches, and has already done so by the time this resolves.
       await this.awaitStream();
       this.subscribeToCursors();
+      this.subscribeToControl();
       // Only after the stream actually arrived: a code that never produced a picture is not
       // a room worth offering again.
       await this.identityService.rememberRoom(this.roomId);
@@ -438,6 +464,153 @@ export class JoinGamePage implements OnInit, AfterViewInit, OnDestroy {
     this.multiplayerCursorService.sendLocalClick(clickMessage);
   }
 
+  // --------------------------------------------------------------------------- remote play
+
+  /** The play button: ask for control, withdraw the request, or give control back. */
+  toggleControl() {
+    if (this.hasControl || this.controlPending) {
+      this.controlService.releaseControl();
+      if (this.hasControl) this.stopControlInput();
+      return;
+    }
+    this.controlService.requestControl();
+  }
+
+  get controlLabel(): string {
+    if (this.hasControl) return 'Devolver';
+    return this.controlPending ? 'Aguardando…' : 'Jogar';
+  }
+
+  get controlAriaLabel(): string {
+    if (this.hasControl) return 'Você está jogando. Devolver o controle ao anfitrião';
+    return this.controlPending ? 'Aguardando o anfitrião. Cancelar o pedido' : 'Pedir ao anfitrião para jogar';
+  }
+
+  onControlPointerDown(event: PointerEvent) {
+    if (!this.hasControl || !event.isPrimary || event.button > 0) return;
+    const point = this.normalisedPoint(event);
+    if (!point) return;
+    // Captured so a drag that leaves the picture still ends where it was let go.
+    (event.target as Element).setPointerCapture?.(event.pointerId);
+    this.sendControl(this.controlGesture.down(point.x, point.y, event.clientX, event.clientY));
+  }
+
+  onControlPointerMove(event: PointerEvent) {
+    if (!this.hasControl || !event.isPrimary || !this.controlGesture.active) return;
+    const point = this.normalisedPoint(event);
+    if (!point) return;
+    this.sendControl(this.controlGesture.move(point.x, point.y, event.clientX, event.clientY));
+  }
+
+  onControlPointerUp(event: PointerEvent) {
+    if (!event.isPrimary || !this.controlGesture.active) return;
+    const point = this.normalisedPoint(event);
+    if (!point) return;
+    this.sendControl(this.controlGesture.up(point.x, point.y));
+  }
+
+  onControlPointerCancel(event: PointerEvent) {
+    if (!event.isPrimary || !this.controlGesture.active) return;
+    const point = this.normalisedPoint(event) ?? { x: 0, y: 0 };
+    this.sendControl(this.controlGesture.cancel(point.x, point.y));
+  }
+
+  /**
+   * Remote play's keyboard. Keys typed into the chat, the room dialog or any other field stay
+   * there; everything else that is the game's (RemoteControlHelper.fromKeyboardEvent) goes to the
+   * host and not to the browser, so Tab does not move the page's focus and F5 does not reload it.
+   */
+  private onControlKeyDown = (event: KeyboardEvent) => {
+    if (!this.hasControl || event.defaultPrevented) return;
+    if (this.isTextTarget(event.target)) return;
+    const message = RemoteControlHelper.fromKeyboardEvent(event);
+    if (!message) return;
+    event.preventDefault();
+    this.controlKeysDown.add(event.key);
+    this.controlService.sendInput(message);
+  };
+
+  /** The keyup of a key the host got: nothing on this page may act on it (see `controlKeysDown`). */
+  private onControlKeyUp = (event: KeyboardEvent) => {
+    if (!this.controlKeysDown.delete(event.key)) return;
+    event.preventDefault();
+  };
+
+  private isTextTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    if (target.closest('input, textarea, select, [contenteditable="true"], ion-alert, ion-modal')) return true;
+    return false;
+  }
+
+  /**
+   * Drag positions are coalesced (latest wins, like the shared cursor); everything else goes at
+   * once, after any coalesced move, so a release never overtakes the last position of its drag.
+   */
+  private sendControl(outputs: RemotePointerOutput[]) {
+    for (const output of outputs) {
+      if (output.t === 'move') {
+        this.pendingControlMove = output;
+        if (this.controlMoveTimer === undefined) {
+          this.flushControlMove();
+          this.controlMoveTimer = setTimeout(() => {
+            this.controlMoveTimer = undefined;
+            this.flushControlMove();
+          }, MULTIPLAYER.CONTROL_MOVE_THROTTLE_MS);
+        }
+        continue;
+      }
+      this.flushControlMove();
+      this.controlService.sendInput(output);
+    }
+  }
+
+  private flushControlMove() {
+    if (!this.pendingControlMove) return;
+    this.controlService.sendInput(this.pendingControlMove);
+    this.pendingControlMove = undefined;
+  }
+
+  /** Lost control, left, or the page is going: a drag is let go on the host and nothing more is sent. */
+  private stopControlInput() {
+    this.controlKeysDown.clear();
+    if (this.controlGesture.active) this.sendControl(this.controlGesture.cancel(0, 0));
+    clearTimeout(this.controlMoveTimer);
+    this.controlMoveTimer = undefined;
+    this.pendingControlMove = undefined;
+  }
+
+  /** A pointer event as a point normalised to the picture (the shared cursor's space), clamped. */
+  private normalisedPoint(event: PointerEvent): { x: number; y: number } | null {
+    const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+    const clamp = (value: number) => Math.min(1, Math.max(0, value));
+    return { x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height) };
+  }
+
+  private subscribeToControl() {
+    this.roomSubscriptions.add(
+      this.controlService.hasControl$.subscribe(hasControl => {
+        const changed = hasControl !== this.hasControl;
+        this.hasControl = hasControl;
+        if (!changed) return;
+        if (hasControl) {
+          void this.multiplayerUiService.showToast('Você está no controle: seus cliques e o teclado vão para o jogo.', 'success', 3500);
+        } else {
+          this.stopControlInput();
+          void this.multiplayerUiService.showToast('Você não está mais no controle.', 'medium', 2500);
+        }
+      })
+    );
+    this.roomSubscriptions.add(
+      this.controlService.requestPending$.subscribe(pending => { this.controlPending = pending; })
+    );
+    this.roomSubscriptions.add(
+      this.controlService.declined$.subscribe(() => {
+        void this.multiplayerUiService.showToast('O anfitrião não liberou o controle agora.', 'warning', 3000);
+      })
+    );
+  }
+
   /** The one place `isChatOpen` changes, because the stage has to hear of it (see GamePage.setChatOpen). */
   private setChatOpen(open: boolean) {
     this.isChatOpen = open;
@@ -475,6 +648,8 @@ export class JoinGamePage implements OnInit, AfterViewInit, OnDestroy {
     // reconnect — gating any of that DOM on the room state is exactly what would throw the
     // last frame away.
     this.isReconnecting = state === GameState.HOST_RECONNECTING;
+    // Out of the room, nothing we press reaches anyone; a drag in progress just ends.
+    if (state !== GameState.IN_ROOM && state !== GameState.HOST_RECONNECTING) this.stopControlInput();
 
     if (state === GameState.HOST_LEFT) {
       // Deliberately does NOT say the host left. `onPeerLeave(hostPeerId)` fires when OUR link
@@ -545,6 +720,9 @@ export class JoinGamePage implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private resetRoomState(nextState: GameState = GameState.NOT_IN_ROOM) {
+    this.stopControlInput();
+    this.hasControl = false;
+    this.controlPending = false;
     this.detachStream();
     this.roomSubscriptions.unsubscribe();
     this.roomSubscriptions = new Subscription();

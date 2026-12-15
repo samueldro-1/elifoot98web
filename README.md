@@ -26,12 +26,14 @@ O Elifoot 98 foi originalmente distribuído como software shareware, permitindo 
 - **Patches de times e bandeiras**: carregue um `.zip` de patch e o jogo reinicia já com ele aplicado.
 - **Painel de teclas e input de texto**: F1 a F12, setas e teclas especiais embaixo da imagem, e uma caixa de texto com acentos, para jogar e digitar nomes em celulares e tablets sem teclado físico.
 - **Cheat 'O Matic**: um scanner de memória no estilo Cheat Engine, direto na máquina virtual.
-- **Multiplayer para assistir junto** — *veja abaixo*.
+- **Multiplayer para assistir e jogar junto** — *veja abaixo*.
 
-### Multiplayer (assistir junto, não jogar junto)
-Quem hospeda transmite a própria tela por WebRTC; quem entra **assiste**. O espectador não tem
-emulador e não controla o jogo — mas ouve o som do jogo, conversa no chat, aponta com um cursor
-compartilhado e vê quem mais está na sala.
+### Multiplayer (assistir e jogar junto)
+Quem hospeda transmite a própria tela por WebRTC; quem entra **assiste**: ouve o som do jogo,
+conversa no chat, aponta com um cursor compartilhado e vê quem mais está na sala. O espectador não
+tem emulador, mas pode **jogar**: pede o controle no botão `Jogar`, e se o anfitrião aceitar, os
+cliques e o teclado dele chegam ao jogo do anfitrião (como vários técnicos no mesmo computador).
+O anfitrião dá e tira o controle na janela da sala e continua podendo jogar.
 
 - Hospedar: `Jogar e transmitir para amigos` na tela inicial (a janela da sala abre enquanto o jogo
   carrega), ou `Hospedar jogo multiplayer` na seção Multiplayer do menu de dentro do jogo. A janela

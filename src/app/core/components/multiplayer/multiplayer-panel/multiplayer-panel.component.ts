@@ -1,7 +1,7 @@
 import { Component, Input } from '@angular/core';
 import { ModalController } from '@ionic/angular/lazy';
 import { map, Observable } from 'rxjs';
-import { MultiplayerPlayerInfoService } from 'src/app/core/services/multiplayer';
+import { MultiplayerControlService, MultiplayerPlayerInfoService } from 'src/app/core/services/multiplayer';
 
 /** What the caller should do once the panel closes. */
 export type MultiplayerPanelAction = 'copy' | 'share' | 'leave' | 'close';
@@ -30,12 +30,20 @@ export class MultiplayerPanelComponent {
   @Input() maxSpectators?: number;
 
   count$: Observable<number>;
+  /** Guests holding control (remote play); the host's "take it all back" shows only when there are some. */
+  controllerCount$: Observable<number>;
 
   constructor(
     private modalController: ModalController,
+    private controlService: MultiplayerControlService,
     playerInfoService: MultiplayerPlayerInfoService
   ) {
     this.count$ = playerInfoService.playerList$.pipe(map(players => players.length));
+    this.controllerCount$ = controlService.controllers$.pipe(map(ids => ids.length));
+  }
+
+  takeBackControl(): void {
+    this.controlService.revokeAll();
   }
 
   get isHost(): boolean {

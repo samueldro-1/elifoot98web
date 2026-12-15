@@ -1,7 +1,7 @@
 import { Component, Input } from '@angular/core';
-import { map, Observable } from 'rxjs';
+import { combineLatest, map, Observable } from 'rxjs';
 import { MultiplayerUserRole, PlayerInfo } from 'src/app/core/models/multiplayer';
-import { MultiplayerPlayerInfoService } from 'src/app/core/services/multiplayer';
+import { MultiplayerControlService, MultiplayerPlayerInfoService } from 'src/app/core/services/multiplayer';
 import { selfId } from 'trystero';
 
 /** One rendered row: the player plus everything the template would otherwise compute. */
@@ -11,6 +11,8 @@ interface RosterRow {
   name: string;
   /** A short peer-id suffix, present only when another row shows the same name. */
   disambiguator: string;
+  /** The host has given this guest control (remote play). */
+  playing: boolean;
 }
 
 /**
@@ -31,17 +33,32 @@ export class ParticipantListComponent {
   /** Tighter rows and no latency figure, for the 320px-wide chat panel. */
   @Input() compact = false;
 
+  /**
+   * The host's roster: each guest's row gets the button that gives or takes back control. A
+   * spectator's roster only shows who is playing.
+   */
+  @Input() manageControl = false;
+
   /** Host first, then guests by name, so the list does not reshuffle on every ping. */
   players$: Observable<RosterRow[]>;
 
-  constructor(private playerInfoService: MultiplayerPlayerInfoService) {
-    this.players$ = this.playerInfoService.playerList$.pipe(
-      map(players => [...players].sort((a, b) => {
+  constructor(private playerInfoService: MultiplayerPlayerInfoService, private controlService: MultiplayerControlService) {
+    this.players$ = combineLatest([this.playerInfoService.playerList$, this.controlService.controllers$]).pipe(
+      map(([players, controllers]) => this.toRows([...players].sort((a, b) => {
         if (a.role !== b.role) return a.role === MultiplayerUserRole.HOST ? -1 : 1;
         return a.playerName.localeCompare(b.playerName);
-      })),
-      map(players => this.toRows(players))
+      }), controllers))
     );
+  }
+
+  /** Host: give this guest control, or take it back. */
+  toggleControl(row: RosterRow): void {
+    if (row.playing) this.controlService.revoke(row.player.peerId);
+    else this.controlService.grant(row.player.peerId);
+  }
+
+  controlLabel(row: RosterRow): string {
+    return row.playing ? `Tirar o controle de ${row.name}` : `Deixar ${row.name} jogar`;
   }
 
   /**
@@ -51,7 +68,7 @@ export class ParticipantListComponent {
    * someone their name is taken in a four-person room), the roster disambiguates on display:
    * a short peer-id suffix is appended, but only to the rows that actually collide.
    */
-  private toRows(players: PlayerInfo[]): RosterRow[] {
+  private toRows(players: PlayerInfo[], controllers: readonly string[]): RosterRow[] {
     const nameCounts = new Map<string, number>();
     for (const player of players) {
       const key = this.displayName(player).toLocaleLowerCase();
@@ -66,7 +83,8 @@ export class ParticipantListComponent {
         isSelf: player.peerId === selfId,
         name,
         // Only rendered when it earns its place.
-        disambiguator: collides ? `#${player.peerId.slice(0, 4)}` : ''
+        disambiguator: collides ? `#${player.peerId.slice(0, 4)}` : '',
+        playing: controllers.includes(player.peerId),
       };
     });
   }

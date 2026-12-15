@@ -948,6 +948,11 @@ export const MULTIPLAYER = {
     HOST_ANNOUNCE: 'hostAnnounce',
     // "I am composing". Fire and forget: never retried, never acknowledged.
     TYPING: 'typing',
+    // Remote play: a guest asks for (or gives back) control, the host says who has it, and a
+    // controlling guest's clicks and keys travel to the host's emulator.
+    CONTROL_REQUEST: 'ctlRequest',
+    CONTROL_STATE: 'ctlState',
+    CONTROL_INPUT: 'ctlInput',
   },
   ROLE_QUERY_TIMEOUT: 5000, // 5 seconds
   // When two hosts collide, the one that has been hosting longer keeps the room. Each
@@ -1051,4 +1056,21 @@ export const MULTIPLAYER = {
   // handshake after 10s (`handshakeTimeoutMs`), and a peer that dies mid-handshake fires
   // no event of its own, so the slot has to expire by itself.
   ADMISSION_HOLD_MS: 11000,
+  // Remote play. How many guests may hold control at once; the host always can. Elifoot is a
+  // hot-seat game for up to six managers, so the whole room may play, but the host decides who.
+  MAX_CONTROLLERS: 6,
+  // A guest's drag: how far (css px) the pointer must travel while down before it is a drag and
+  // not a click. Matches the touch layer's TAP_SLOP_PX in spirit: a finger wobbles.
+  CONTROL_DRAG_SLOP_PX: 10,
+  // Outgoing drag positions are coalesced like the shared cursor; the host's pointer engine merges
+  // targets anyway (latest wins), so more would only cost bandwidth.
+  CONTROL_MOVE_THROTTLE_MS: 50,
+  // A drag whose release never arrives (the guest's link dropped mid-drag) is let go by the host
+  // after this long without a message, so the button is never left held in the guest.
+  CONTROL_DRAG_STALL_MS: 5000,
+  // Ceiling on one `text` message; a keydown carries one character, a paste a few more.
+  CONTROL_MAX_TEXT_LENGTH: 32,
+  // How many remote inputs the host takes per second from one controller before dropping the
+  // rest: a flood would only queue up behind the guest's pacing and replay for minutes.
+  CONTROL_MAX_INPUTS_PER_SECOND: 40,
 }

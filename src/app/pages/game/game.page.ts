@@ -19,7 +19,7 @@ import { EmulatorKeyCodeHelper } from '../../core/models/game';
 import { CursorClickMessage, CursorPositionMessage, MultiplayerJoinErrorKind, PlayerInfo } from '../../core/models/multiplayer';
 import { AudioHealthService, AutoSaverService, CameraService, CameraSurface, CameraView, EmulatorControlService, EmulatorPowerService, FieldHintService, GameExitWatcherService, PatchService, SaveBeforeReloadResult, SaveGameService, SaveImportPlan, SaveSafetyService, SavesBackup, TouchInputService } from '../../core/services/game';
 import { DiagnosticsService, FullscreenService, InstallService, LayoutHelperService, LocalStorageService, NudgeStateService, SaveStatusService, StageLayoutService, WakeLockService } from '../../core/services/shared';
-import { MultiplayerAudioService, MultiplayerChatService, MultiplayerCursorService, MultiplayerPlayerInfoService, MultiplayerRelayHealthService, MultiplayerService, MultiplayerUiService } from '../../core/services/multiplayer';
+import { MultiplayerAudioService, MultiplayerChatService, MultiplayerControlService, MultiplayerCursorService, MultiplayerPlayerInfoService, MultiplayerRelayHealthService, MultiplayerService, MultiplayerUiService } from '../../core/services/multiplayer';
 import { CursorRendererHelper } from 'src/app/core/helpers/cursor-renderer.helper';
 import { OverlaySyncHelper } from 'src/app/core/helpers/overlay-sync.helper';
 import { ChatPanelHelper } from 'src/app/core/helpers/chat-panel.helper';
@@ -262,6 +262,7 @@ export class GamePage implements OnInit, AfterViewInit, OnDestroy {
     private playerInfoService: MultiplayerPlayerInfoService,
     private multiplayerAudioService: MultiplayerAudioService,
     private relayHealthService: MultiplayerRelayHealthService,
+    private controlService: MultiplayerControlService,
     private diagnostics: DiagnosticsService,
     private touchInputService: TouchInputService,
     private saveSafety: SaveSafetyService,
@@ -589,6 +590,8 @@ export class GamePage implements OnInit, AfterViewInit, OnDestroy {
     // The layer is a root service too: its listeners sit on this page's container, and it holds
     // the emulator. Detaching also releases a button the guest may have been left holding.
     this.touchInputService.detach('page destroyed');
+    // Holds the emulator too (remote play's pointer engine): released here, before leaveRoom clears it again.
+    this.controlService.detachEmulator('page destroyed');
     // After the layer: it ends a pinch that is still going, and the camera takes its transform off the page.
     this.camera.detach('page destroyed');
     this.fieldHintService.stop();
@@ -2879,6 +2882,18 @@ export class GamePage implements OnInit, AfterViewInit, OnDestroy {
 
       this.isStreaming = true;
 
+      // Remote play: a guest the host lets play drives this emulator through its own pointer engine.
+      // Each remote move tells the touch layer to forget the cursor, and the service watches the
+      // host's own mouse and fingers for the reverse.
+      this.controlService.attachEmulator({
+        dosCI: this.dosCI,
+        beforeSend: () => this.power.wake('remote'),
+        onCursorMoved: () => this.touchInputService.invalidate('remote player'),
+      });
+      this.multiplayerSubscriptions.add(
+        this.controlService.requests$.subscribe(request => { void this.onControlRequest(request.peerId); })
+      );
+
       // Subscribe to cursor updates
       this.prepareRemoteCursorContainer();
       this.multiplayerSubscriptions.add(
@@ -3023,6 +3038,29 @@ export class GamePage implements OnInit, AfterViewInit, OnDestroy {
   private async onConnectionWarning(player: PlayerInfo) {
     const name = player.playerName?.trim() || player.peerId.slice(0, 6);
     await this.multiplayerUiService.showToast(`Conexão instável com ${name}.`, 'warning');
+  }
+
+  /** Requests whose dialog is open, so asking twice does not stack two dialogs. */
+  private openControlRequests = new Set<string>();
+
+  /**
+   * A spectator asked to play. The host answers in a dialog; the answer is dropped if the guest
+   * left, withdrew the request, or was given control from the roster while it was open.
+   */
+  private async onControlRequest(peerId: string) {
+    if (this.openControlRequests.has(peerId)) return;
+    const player = this.playerInfoService.getPlayer(peerId);
+    const name = player?.playerName?.trim() || peerId.slice(0, 6);
+    this.openControlRequests.add(peerId);
+    try {
+      const allow = await this.multiplayerUiService.confirmControlRequest(name);
+      // Withdrawn, gone, or already given control from the roster while the dialog was open.
+      if (!this.multiplayerService.isHosting || !this.controlService.isRequestPending(peerId)) return;
+      if (allow) this.controlService.grant(peerId);
+      else this.controlService.decline(peerId);
+    } finally {
+      this.openControlRequests.delete(peerId);
+    }
   }
 
   stopHosting() {

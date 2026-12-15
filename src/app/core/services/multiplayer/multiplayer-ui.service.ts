@@ -86,6 +86,25 @@ export class MultiplayerUiService {
     return role === 'confirm';
   }
 
+  /**
+   * Host: a spectator asked to play. Resolves `true` to let them. Backdrop dismissal is a no, the
+   * same as the leave dialog, because handing over the game should never happen by accident.
+   */
+  async confirmControlRequest(name: string): Promise<boolean> {
+    const alert = await this.alertController.create({
+      header: 'Pedido para jogar',
+      message: `${name} quer jogar. Os cliques e o teclado dessa pessoa vão chegar ao seu jogo, e você pode retomar o controle a qualquer momento na janela da sala.`,
+      cssClass: 'win9x-alert',
+      buttons: [
+        { text: 'Recusar', role: 'cancel' },
+        { text: 'Deixar jogar', role: 'confirm' },
+      ],
+    });
+    await alert.present();
+    const { role } = await alert.onDidDismiss();
+    return role === 'confirm';
+  }
+
   /** The shared funnel for multiplayer errors — keep `win9x-alert` here so every caller inherits it. */
   async showError(message: string, header = 'Erro'): Promise<void> {
     const alert = await this.alertController.create({ header, message, cssClass: 'win9x-alert', buttons: ['OK'] });

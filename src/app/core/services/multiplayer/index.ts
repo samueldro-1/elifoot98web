@@ -8,3 +8,5 @@ export * from './multiplayer-identity.service';
 export * from './multiplayer-player-info.service'
 export * from './multiplayer-stream.service';
 export * from './multiplayer-ui.service';
+
+export * from './multiplayer-control.service';

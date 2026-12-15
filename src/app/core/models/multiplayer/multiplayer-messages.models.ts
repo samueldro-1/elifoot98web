@@ -76,3 +76,50 @@ export interface MultiplayerChatMessage extends BaseMessage {
  * never arrive if the peer drops mid-sentence.
  */
 export interface TypingMessage extends BaseMessage {}
+
+
+/**
+ * Remote play ("jogar junto"): a spectator the host has granted control sends its clicks and keys
+ * to the host, which plays them into its own emulator. The host stays the host: control is a
+ * separate capability it grants and takes back (decision (c) of the multiplayer UX study).
+ *
+ * Every field is a claim, like everything on the wire: the host takes the sender from the
+ * transport, checks it against the peers it granted, and runs the payload through
+ * `RemoteControlHelper.parseInput` before anything reaches the guest.
+ */
+
+/** Guest -> host. `want: true` asks for control; `want: false` gives it back. */
+export interface ControlRequestMessage extends BaseMessage {
+    want: boolean;
+}
+
+/**
+ * Host -> everyone, whenever it changes and to each peer that joins: who may play now. Only the
+ * peer that delivered the video (`hostPeerId`) is believed, so a spectator cannot grant itself.
+ */
+export interface ControlStateMessage extends BaseMessage {
+    controllers: string[];
+    /**
+     * True only on the copy sent to a peer whose request the host turned down, so its "waiting"
+     * state can end. Required, not optional: an optional field does not fit `BaseMessage`'s index
+     * signature under `strict`.
+     */
+    declined: boolean;
+}
+
+/**
+ * Guest -> host. Pointer positions are normalised to the whole picture (0..1 on each axis), the
+ * same space as the shared cursor, so the host's camera and letterbox never enter into it.
+ *
+ * - `click`: a tap or short click, done by the host as one press-hold-release at that point.
+ * - `down` / `move` / `up`: a drag (a scrollbar thumb, a slider), pressed where it started.
+ * - `key`: one named key, optionally with modifiers (Enter, Esc, F1, Alt+J...).
+ * - `text`: printable characters, typed through the host's key queue.
+ */
+export type ControlInputMessage =
+    | { t: 'click'; x: number; y: number }
+    | { t: 'down'; x: number; y: number }
+    | { t: 'move'; x: number; y: number }
+    | { t: 'up'; x: number; y: number }
+    | { t: 'key'; k: string; alt: boolean; ctrl: boolean; shift: boolean }
+    | { t: 'text'; s: string };

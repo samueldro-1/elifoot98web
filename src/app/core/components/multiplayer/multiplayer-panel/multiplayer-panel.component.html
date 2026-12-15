@@ -42,7 +42,24 @@
           · limite de {{ maxSpectators }} {{ maxSpectators === 1 ? 'espectador' : 'espectadores' }}
         </ng-container>
       </p>
-      <app-participant-list></app-participant-list>
+      <app-participant-list [manageControl]="isHost"></app-participant-list>
+      <!--
+        Remote play, in one line each side: the host learns that a guest can be given the game, and a
+        spectator that it can ask for it (the request button is on the page, where the picture is).
+      -->
+      <p class="panel-hint">
+        <ng-container *ngIf="isHost">
+          Dê o controle a quem vai jogar: os cliques e o teclado dessa pessoa chegam ao seu jogo. Você continua podendo jogar.
+        </ng-container>
+        <ng-container *ngIf="!isHost">
+          Quer jogar? Peça o controle ao anfitrião no botão <strong>Jogar</strong>.
+        </ng-container>
+      </p>
+      <div *ngIf="isHost && (controllerCount$ | async)" class="panel-actions">
+        <button type="button" class="win9x-button win9x-button--touch" (click)="takeBackControl()">
+          Retomar o controle de todos
+        </button>
+      </div>
 
       <div class="panel-actions panel-actions--end">
         <button type="button" class="win9x-button win9x-button--touch panel-danger" (click)="close('leave')">

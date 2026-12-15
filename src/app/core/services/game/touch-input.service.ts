@@ -199,6 +199,14 @@ export class TouchInputService {
   inspect(): TouchInspection | null {
     return this.session?.inspect() ?? null;
   }
+
+  /**
+   * Something else moved the guest's cursor (a remote player, see MultiplayerControlService): the
+   * layer's model no longer knows where it is, so its next touch homes first instead of missing.
+   */
+  invalidate(reason: string): void {
+    this.session?.invalidate(reason);
+  }
 }
 
 /** The mouse events a browser fires after a touch, on top of the pointer events. */
@@ -275,6 +283,10 @@ class TouchSession {
       gesture: this.recognizer.state,
       stats: this.pointer.stats,
     };
+  }
+
+  invalidate(reason: string): void {
+    if (!this.disposed) this.pointer.invalidate(reason);
   }
 
   dispose(reason: string): void {

@@ -20,6 +20,7 @@ import { MultiplayerStreamService } from './multiplayer-stream.service';
 import { MultiplayerAudioService } from './multiplayer-audio.service';
 import { MultiplayerAdmissionService } from './multiplayer-admission.service';
 import { MultiplayerRelayHealthService } from './multiplayer-relay-health.service';
+import { MultiplayerControlService } from './multiplayer-control.service';
 import { WireGuardHelper } from '../../helpers/wire-guard.helper';
 import { environment } from 'src/environments/environment';
 
@@ -100,7 +101,8 @@ export class MultiplayerService {
     private streamService: MultiplayerStreamService,
     private audioService: MultiplayerAudioService,
     private admissionService: MultiplayerAdmissionService,
-    private relayHealthService: MultiplayerRelayHealthService
+    private relayHealthService: MultiplayerRelayHealthService,
+    private controlService: MultiplayerControlService
   ) { }
 
   get isInRoom(): boolean {
@@ -190,6 +192,7 @@ export class MultiplayerService {
       this.streamService.clear(); // Clear stream service state
       this.audioService.clear(); // Release the tap on the game's audio
       this.admissionService.clear(); // Forget held slots and put the limit back to its default
+      this.controlService.clear(); // Nobody holds control any more; a remote drag is let go
 
       this.setState(nextState);
       console.log('Left the multiplayer room and reset service state.');
@@ -377,6 +380,7 @@ export class MultiplayerService {
     this.setupChatService();
     this.setupCursorService();
     this.setupPlayerInfoService();
+    this.setupControlService();
   }
 
   private initPeerListeners() {
@@ -787,6 +791,24 @@ export class MultiplayerService {
       })
     );
     this.addOnPeerLeaveHandler((peerId: string) => awaitingHost.delete(peerId));
+  }
+
+  /**
+   * Remote play. The host is read from the stream at message time (a guest learns it after setup),
+   * which is why the service gets a getter rather than a value.
+   */
+  private setupControlService() {
+    if (!this.room) return;
+    this.controlService.setup(this.room, this.playerRole, () => this.streamService.hostPeerId);
+    this.addOnPeerJoinHandler((peerId: string) => this.controlService.handlePeerJoin(peerId));
+    this.addOnPeerLeaveHandler((peerId: string) => this.controlService.handlePeerLeave(peerId));
+    // A guest hears the host's list when it joins, usually before the video has said who the host
+    // is; the service holds it until then. Torn down with the room's other subscriptions.
+    this.playerInfoSubscription?.add(
+      this.streamService.hostPeerId$.pipe(filter(hostPeerId => hostPeerId !== null)).subscribe(hostPeerId => {
+        this.controlService.onHostKnown(hostPeerId as string);
+      })
+    );
   }
 
   private setupStreamService(stream?: MediaStream) {

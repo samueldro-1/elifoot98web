@@ -25,6 +25,12 @@
         both pages: it is the only one that exists at every breakpoint (mobile landscape has
         no header at all), and duplicating it here meant the same job in three places.
       -->
+      <!-- Remote play: ask the host for the game, or give it back. Labelled, not an icon alone: it is the one thing a spectator can now do to the match. -->
+      <ion-button *ngIf="isSpectating" class="control-toggle-btn" [class.control-toggle-btn--on]="hasControl"
+        (click)="toggleControl()" [attr.aria-label]="controlAriaLabel" [attr.aria-pressed]="hasControl">
+        <ion-icon slot="start" name="game-controller-outline" aria-hidden="true"></ion-icon>
+        {{ controlLabel }}
+      </ion-button>
       <ion-button *ngIf="isSpectating" (click)="openMultiplayerPanel()" aria-label="Informações da sala">
         <ion-icon slot="icon-only" name="people-outline"></ion-icon>
       </ion-button>
@@ -76,7 +82,8 @@
             <h2 class="onboarding-title">Assistir a uma partida</h2>
             <p class="onboarding-text">
               Você vai acompanhar a partida de outra pessoa ao vivo, conversar pelo chat e
-              apontar na tela com o seu cursor. Quem joga é o anfitrião.
+              apontar na tela com o seu cursor. Para jogar, peça o controle ao anfitrião no
+              botão Jogar; ele decide.
             </p>
             <ion-button expand="block" (click)="promptJoinInfo()">
               Entrar em uma sala
@@ -133,7 +140,9 @@
     <div id="game-stream-container" class="game-stream-container">
       <div id="cursors-overlay" class="pointer-overlay"></div>
       <video id="stream-target" autoplay playsinline
-        (mousemove)="onPointerMove($event)" (touchmove)="onPointerMove($event)" (click)="onClick($event)"></video>
+        (mousemove)="onPointerMove($event)" (touchmove)="onPointerMove($event)" (click)="onClick($event)"
+        (pointerdown)="onControlPointerDown($event)" (pointermove)="onControlPointerMove($event)"
+        (pointerup)="onControlPointerUp($event)" (pointercancel)="onControlPointerCancel($event)"></video>
       <!--
         Reconnect notice. Absolutely positioned, so it never becomes a flex item of the
         container and never moves the video (see the #stream-target contract in the scss).
@@ -163,6 +172,11 @@
         <app-room-status-pill [roomCode]="currentRoomCode" [locked]="isRoomLocked" [compact]="true"
           [state]="isReconnecting ? 'reconnecting' : 'live'">
         </app-room-status-pill>
+        <button type="button" class="deck-key rail-key" [class.deck-tab--on]="hasControl"
+          (click)="toggleControl()" [attr.aria-label]="controlAriaLabel" [attr.aria-pressed]="hasControl">
+          <ion-icon name="game-controller-outline" aria-hidden="true"></ion-icon>
+          <span class="deck-key-label" aria-hidden="true">{{ controlLabel }}</span>
+        </button>
         <button type="button" class="deck-key rail-key" (click)="openMultiplayerPanel()" aria-label="Informações da sala">
           <ion-icon name="people-outline" aria-hidden="true"></ion-icon>
           <span class="deck-key-label" aria-hidden="true">Sala</span>

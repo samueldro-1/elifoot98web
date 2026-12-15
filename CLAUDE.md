@@ -125,7 +125,7 @@ js-dos is vendored (`src/assets/js-dos/`), booted and driven through the browser
 - **`dosInstance` is undefined until the game page starts js-dos.** Guard with `typeof` or `?.`. `saveGameFileSystem()` must stay a no-op without an emulator; the update prompt relies on it.
 - **Any bulk guest read or write (persist, backup, memory sweep) goes through `GuestAccessHelper.hold`/`whileAwake`, never bare.** `EmulatorPowerService` registers `holdGuestAwake` for `game.js`; every persist must wake a sleeping guest in one place.
 - **`getDosAudioNode()` relies on `game.js` wrapping `createScriptProcessor` at load, before `elifootMain`.** js-dos keeps its AudioContext private; that wrapper is the app's only global patch.
-- **`dosCI` has no singleton owner.** `TouchInputService`, `SaveSafetyService`, `GameExitWatcherService`, `EmulatorPowerService`, `FieldHintService` and `AutoSaverService` outlive `GamePage`, so its `ngOnDestroy` must cancel the key queue and detach or stop each, or they drive a dead emulator; add any new service that keeps it.
+- **`dosCI` has no singleton owner.** `TouchInputService`, `SaveSafetyService`, `GameExitWatcherService`, `EmulatorPowerService`, `FieldHintService`, `AutoSaverService` and `MultiplayerControlService` (remote play) outlive `GamePage`, so its `ngOnDestroy` must cancel the key queue and detach or stop each, or they drive a dead emulator; add any new service that keeps it.
 
 Before changing this area read the verified invariants in [docs/mobile-ux/js-dos-bridge.md](docs/mobile-ux/js-dos-bridge.md).
 
@@ -474,11 +474,11 @@ Before changing this area read the verified invariants in [docs/mobile-ux/screen
 
 Before changing this area read the verified invariants in [docs/mobile-ux/diagnostics.md](docs/mobile-ux/diagnostics.md).
 
-### Multiplayer (watch-together, not play-together)
+### Multiplayer (watch-together, and play-together by remote control)
 
 A host streams its own canvas to spectators over WebRTC; guests watch, chat and move a shared
-cursor. **A guest has no emulator and cannot play.** That asymmetry drives the whole design and
-most of the user-facing copy. Transport is [trystero](https://github.com/dmotz/trystero) (P2P,
+cursor. **A guest has no emulator.** It can only play through the host's (see *Remote play*
+below): that asymmetry drives the whole design and most of the user-facing copy. Transport is [trystero](https://github.com/dmotz/trystero) (P2P,
 `appId` + room name + optional password, TURN creds in `environment.multiplayerConfig`), so no
 game traffic touches a server of ours.
 
@@ -488,9 +488,9 @@ here; several obvious-looking "improvements" are things it explicitly rejected, 
 
 Services in `src/app/core/services/multiplayer/`, all `providedIn: 'root'`:
 `multiplayer.service.ts` orchestrates the room lifecycle and owns `gameStateSubject`; the rest
-(`-stream`, `-chat`, `-cursor`, `-player-info`, `-audio`, `-admission`, `-identity`, `-ui`,
+(`-stream`, `-chat`, `-cursor`, `-player-info`, `-audio`, `-admission`, `-control`, `-identity`, `-ui`,
 `-relay-health`) support it. The ones that hold per-room state — stream, chat, cursor, player-info,
-audio and admission — expose `clear()`, and `leaveRoom()` calls all six. Two have none and need
+audio, admission and control — expose `clear()`, and `leaveRoom()` calls all seven. Two have none and need
 none: identity (remembers the player's name and colour) and ui (dialogs and toasts). The third,
 relay-health, has none **on purpose**: whether this browser can reach the relay belongs to the
 browser, not to a room, so it outlives rooms (see its invariant below). A new service that holds
@@ -574,6 +574,53 @@ Load-bearing invariants — each of these was a bug once:
   otherwise hand a returning peer its previous, dead one — a frozen picture presented as live.
   Measured residual: under rapid churn the first join after a reload often fails
   (`connection-failed`) and needs one retry.
+
+#### Remote play
+
+A spectator asks for control (`Jogar` on the join page: toolbar, or the rail on a landscape phone); the host answers in a dialog
+(`MultiplayerUiService.confirmControlRequest`) or gives and takes control per row in the room window's roster (`Dar controle` /
+`Tirar controle`, `ParticipantListComponent.manageControl`). A controlling spectator's clicks and keys go to the host, which plays
+them into its own emulator. [multiplayer-control.service.ts](src/app/core/services/multiplayer/multiplayer-control.service.ts) holds
+the protocol (`ctlRequest`, `ctlState`, `ctlInput`); [remote-control.helper.ts](src/app/core/helpers/remote-control.helper.ts) is the
+pure part (validation, key mapping, the guest's click-or-drag tracker, the rate limit) and has a spec.
+
+- **The host stays the host; control is a granted capability.** A guest believes a `ctlState` only from `hostPeerId` (the stream),
+  holding one that arrived before the video until `onHostKnown`; the host plays input only from a sender (transport, not payload) in
+  its own list. The host can always play too. The request dialog's answer counts only while `isRequestPending`: a guest that
+  withdrew, left or was given control from the roster meanwhile is not granted or declined by a dialog still on screen.
+- **Nothing from the wire is trusted.** `RemoteControlHelper.parseInput` is total over `unknown`; keys are an allowlist (named keys,
+  and Alt/Ctrl with a letter or digit for menus); text is capped and typed by the key queue (never `simulateKeyPress`); each
+  controller is rate limited (`CONTROL_MAX_INPUTS_PER_SECOND`), because the queue and the pointer engine pace and a flood only builds a
+  backlog.
+- **The remote cursor has its own `GuestPointer`, and the two engines invalidate each other.** The host's mouse under pointer lock or
+  a finger makes the remote engine forget the cursor; every remote op calls `TouchInputService.invalidate`. Each switch between local
+  and remote input therefore costs one home (the cursor flings to the corner and walks back), visible in the stream.
+- **Only real motion counts as the host's mouse (`RemoteControlHelper.isHostMouseMotion`).** Under pointer lock Chrome fires a trusted
+  `mousemove` with zero `movementX/Y` every frame, idle or not. Counting it wiped the model mid-walk, so every remote move re-homed and
+  stopped short and a remote click after the host had touched its mouse missed by ~250 px (seen in the two-browser pass).
+- **A tap is one `click`, a drag is `down`/`move`/`up`.** The guest decides (`RemotePointerGesture`, `CONTROL_DRAG_SLOP_PX`) so a
+  click is one press-hold-release on the host whatever the network jitter; drag moves are coalesced at `CONTROL_MOVE_THROTTLE_MS`.
+- **A held button never outlives its controller.** Revoke, leave, `CONTROL_DRAG_STALL_MS` of silence mid-drag, `detachEmulator` and
+  `clear()` all `abort()` the engine. `GamePage` attaches the emulator after hosting starts and detaches it in `ngOnDestroy`.
+- **The guest's keyboard is window-level and inert without control.** Keys in a text field, an alert or a modal stay there; a held
+  key repeats only for arrows, paging and deletion. The keyup of every key sent to the host is swallowed too: a button activates
+  on Space's keyup and `Devolver` keeps the focus after the click that asked for control. Chrome already skips that activation once
+  the keydown is prevented (checked in headless Chrome); Firefox and Safari are unverified, so the keyup guard stays. There is no soft keyboard for a phone spectator yet: they click, the host types.
+- **Known limit: macOS Option+letter types a character (Option+J is `∆`), so a Mac spectator's Alt menus do not reach the game.**
+  Mapping by `event.code` would fix menus and break Option-typed letters such as `ç` on a US Mac; undecided.
+- **Checked 2026-12-14:** `npm ci`, `npm run lint`, `npm run test:ci` (1829 specs; `remote-control.helper.spec.ts` 28/28, the
+  `isHostMouseMotion` case failing with the movement check removed) and `npm run build` pass. Two-browser pass with `mp:launch
+  --headless` (desktop Chrome 158, one machine, real CDP mouse and key events; public nostr relays were unreachable there, so
+  signalling went through a local relay that a `cdp.mjs inject` script pointed `WebSocket` at, and peers connected on host candidates
+  without STUN/TURN): request, decline (guest toast) and grant from the dialog; `Dar controle`/`Tirar controle` in the roster,
+  `Devolver`; a mouse click; a double click (two quick clicks left a country row selected where two slow ones toggled it off); a scrollbar
+  drag; Alt+E and Alt+C opening the menu bar (Campeonato's menu dropped down); `João Conceição` typed into the players dialog; revoke
+  mid-drag (button released at once on the host, the guest's later moves dropped, its gesture reset); keys typed in the guest's chat
+  stayed in the chat; the host's own mouse between remote clicks (failed before the fix above, then passed twice). Consoles clean.
+- **Unverified:** a phone or touch spectator (and the host's finger as the local input), Firefox and Safari (the keyup guard, a
+  Mac's Option), a real network (TURN, jitter between a tap's press and release), the drag-stall timer, the rate limit under a flood,
+  two controllers at once, a controller leaving mid-drag, and a non-empty `ctlState` held for `onHostKnown` (the late joiner here got
+  an empty list).
 
 Components in `src/app/core/components/multiplayer/` (plus `chat/`): `room-setup-modal` (owns
 joining outright, including recent rooms), `multiplayer-panel` (the room's own window — code,

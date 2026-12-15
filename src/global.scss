@@ -593,6 +593,24 @@ canvas {
     }
 }
 
+/*
+ * The spectator's "Jogar" button (remote play) in the toolbar. While the host has given them
+ * control it turns the pitch green, so the state is visible without opening anything; the label
+ * ("Devolver") says it too, so colour is never the only signal.
+ */
+ion-button.control-toggle-btn {
+  --padding-start: 8px;
+  --padding-end: 8px;
+  font-weight: 600;
+  text-transform: none;
+}
+
+ion-button.control-toggle-btn.control-toggle-btn--on {
+  --background: #0a7a0a;
+  --color: #fff;
+  --border-radius: 4px;
+}
+
 .chat-toggle-btn .chat-toggle-label {
     margin-inline-start: 6px;
 }

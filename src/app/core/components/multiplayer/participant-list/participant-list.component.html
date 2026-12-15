@@ -5,10 +5,9 @@
 <div class="win9x-element-bevel win9x-roster" [class.win9x-roster--compact]="compact">
   <ng-container *ngIf="players$ | async as rows">
     <!--
-      Row layout reserved for a future "may inject keys/clicks" control, per decision (c) of
-      the multiplayer UX study: a guest gaining input authority does not become the host, so
-      the capability gets its own per-row slot here rather than reusing the host tag. Space
-      reserved deliberately; nothing designed yet.
+      Remote play, per decision (c) of the multiplayer UX study: a guest gaining input authority
+      does not become the host, so the capability has its own tag ("jogando") and, on the host's
+      roster, its own per-row button, rather than reusing the host tag.
     -->
     <div *ngFor="let row of rows; trackBy: trackByPeerId" class="win9x-roster-row"
       [class.win9x-roster-row--self]="row.isSelf">
@@ -20,7 +19,13 @@
         <!-- Bold "você" rather than relying on the latency cell, which the compact strip drops. -->
         <span *ngIf="row.isSelf" class="win9x-roster-self">(você)</span>
         <span *ngIf="row.player.role === MultiplayerUserRole.HOST" class="win9x-roster-tag">anfitrião</span>
+        <span *ngIf="row.playing" class="win9x-roster-tag win9x-roster-tag--playing">jogando</span>
       </span>
+      <button *ngIf="manageControl && !compact && !row.isSelf && row.player.role !== MultiplayerUserRole.HOST"
+        type="button" class="win9x-button win9x-roster-action" [attr.aria-pressed]="row.playing"
+        [attr.aria-label]="controlLabel(row)" [attr.title]="controlLabel(row)" (click)="toggleControl(row)">
+        {{ row.playing ? 'Tirar controle' : 'Dar controle' }}
+      </button>
       <!--
         Compact rows have no room for a figure, so they show a status dot and move the link
         state into the accessible name — colour is never the only carrier.

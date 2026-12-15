@@ -313,6 +313,20 @@ ion-button.win9x-button.button-disabled::part(native) {
   color: var(--win9x-titlebar-ink);
 }
 
+/* Remote play: this guest may click and type in the host's game. Green, the game's own pitch, and always with the word. */
+.win9x-roster-tag--playing {
+  background: #0a7a0a;
+  color: #fff;
+}
+
+/* The host's per-row "Dar controle" / "Tirar controle". A native button, so `.win9x-button` reads as Win9x without fill tricks. */
+.win9x-roster-action {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .win9x-roster-meta {
   flex: 0 0 auto;
   font-size: 11px;
