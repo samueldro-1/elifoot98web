@@ -31,5 +31,8 @@ export const environment = {
         credential: "8hamzirIerfjeAXw",
       },
     ],
-  }
+  },
+  // Page opens and tabs open now, counted by server/server.mjs (the Dockerfile build). Only where that
+  // server serves the app: a static host has no /api and would answer every check-in with a 404.
+  visitCounter: true,
 };

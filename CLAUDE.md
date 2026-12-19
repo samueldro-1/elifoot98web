@@ -834,3 +834,26 @@ Before changing this area read the verified invariants in [docs/mobile-ux/pwa.md
 `ionic.config.json` / `capacitor.config.ts` still carry the Ionic starter identity
 (`Elifoot98Keygen`, `io.ionic.starter`) and there are no native platform folders — Capacitor is
 unused; the target is the browser/PWA only.
+
+### Self-hosted deploy and visit counter (`Dockerfile`, `server/server.mjs`)
+
+The `Dockerfile` builds the app (`npm run build:prod`) and serves `www/` with `server/server.mjs`, a
+dependency-free Node server that also keeps two counters: page opens (persisted in `$DATA_DIR/counter.json`;
+mount a volume at `/data` or it restarts at zero on every redeploy) and tabs open now, by screen (game,
+watch, other; a tab counts until 90 s after its last check-in). `GET /stats` shows them, `GET /api/stats`
+as JSON; set `STATS_KEY` to require `?key=`. The app side is `VisitCounterService` (one `POST /api/visit`
+per load, `POST /api/ping` every 30 s and on each screen change (router `NavigationEnd`, since the router's
+`pushState` fires no `hashchange`; `hashchange` too, for back/forward), `sendBeacon('/api/bye')` on `pagehide`).
+
+- **Only where this server serves the app.** `environment.visitCounter` is `true` in `environment.prod.ts`
+  only; a static host has no `/api` and would answer every check-in with a 404.
+- **`/stats` is excluded from the service worker's `navigationUrls`** (`ngsw-config.json`, which then has to
+  list Angular's defaults too). Without it, a visitor with the app installed gets the app's cached
+  `index.html` instead of the stats page.
+- **The image refuses an LFS pointer** in place of `src/assets/elifoot/elifoot98.jsdos` (a clone without
+  Git LFS); it fails the build rather than deploy a game that cannot boot.
+- **Checked 2026-12-19:** lint, `test:ci` (1833), `build:prod`; the server against that build with curl
+  (content types incl. `application/wasm`, gzip, 304, traversal, bad input, persistence, `STATS_KEY`) and in
+  headless Chrome (game boots through it, counts move on open, hash change, reload and leaving, `/stats`
+  reaches the server under an active service worker). Not checked: `docker build` itself (no Docker daemon
+  in that session) and a real deploy behind Coolify's proxy.

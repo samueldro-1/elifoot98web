@@ -3,7 +3,7 @@ import { SwUpdate } from '@angular/service-worker';
 import { AlertController, LoadingController, Platform } from '@ionic/angular/lazy';
 import { TimeoutError, TimeoutHelper } from './core/helpers/timeout.helper';
 import { APP_UPDATE, STORAGE_KEY } from './core/models/constants';
-import { AlertKeyboardService, DiagnosticsService, InstallService, LayoutHelperService, LocalStorageService, SaveStatusService } from './core/services/shared';
+import { AlertKeyboardService, DiagnosticsService, VisitCounterService, InstallService, LayoutHelperService, LocalStorageService, SaveStatusService } from './core/services/shared';
 
 @Component({
     selector: 'app-root',
@@ -30,7 +30,11 @@ export class AppComponent {
     private install: InstallService,
     // Injected here for the same reason: its listeners must be on before the first alert that has a text field
     // (see AlertKeyboardService), and an alert is not a page.
-    private alertKeyboard: AlertKeyboardService) {
+    private alertKeyboard: AlertKeyboardService,
+    visitCounter: VisitCounterService) {
+
+    // Page opens and tabs open now, counted by the app's own server (server/server.mjs); production only.
+    visitCounter.start();
 
     platform.ready().then(async () => {
       console.log('Platform ready', { 

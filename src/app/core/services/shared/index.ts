@@ -11,3 +11,4 @@ export * from './fullscreen.service';
 export * from './install.service';
 export * from './nudge-state.service';
 export * from './storage-health.service';
+export * from './visit-counter.service';
