@@ -852,8 +852,11 @@ per load, `POST /api/ping` every 30 s and on each screen change (router `Navigat
   `index.html` instead of the stats page.
 - **The image refuses an LFS pointer** in place of `src/assets/elifoot/elifoot98.jsdos` (a clone without
   Git LFS); it fails the build rather than deploy a game that cannot boot.
-- **Checked 2026-12-19:** lint, `test:ci` (1833), `build:prod`; the server against that build with curl
+- **Checked 2026-12-19:** lint, `test:ci` (1834), `build:prod`; the server against that build with curl
   (content types incl. `application/wasm`, gzip, 304, traversal, bad input, persistence, `STATS_KEY`) and in
-  headless Chrome (game boots through it, counts move on open, hash change, reload and leaving, `/stats`
-  reaches the server under an active service worker). Not checked: `docker build` itself (no Docker daemon
-  in that session) and a real deploy behind Coolify's proxy.
+  headless Chrome (game boots through it, counts move on open, screen change, reload and leaving, `/stats`
+  reaches the server under an active service worker). Then `docker build` and `docker run` locally, and a real
+  Coolify deploy (Dockerfile build pack, port 3000, volume at `/data`) behind its Traefik proxy on https: the
+  container is healthy, the counter file is written to the volume, `/stats` answers from an installed app, and
+  a two-tab remote-play session on the live domain worked (stream, request, grant, a remote click reaching the
+  game). A tab closed abruptly may skip `/api/bye` and drops off after the 90 s window instead.
